@@ -12,8 +12,9 @@ def _group(name: str, preferred_version: str) -> SimpleNamespace:
     return SimpleNamespace(name=name, preferred_version=SimpleNamespace(version=preferred_version))
 
 
-def _resource(name: str, kind: str, namespaced: bool) -> dict:
-    return {"name": name, "kind": kind, "namespaced": namespaced}
+def _resource(name: str, kind: str, namespaced: bool,
+              verbs: tuple[str, ...] = ("get", "list")) -> dict:
+    return {"name": name, "kind": kind, "namespaced": namespaced, "verbs": list(verbs)}
 
 
 def _discovery_client(*bodies: dict | None) -> MagicMock:
@@ -46,8 +47,8 @@ class TestDiscoverGroupVersionResources:
     def test_subresources_are_skipped(self):
         api_client = _discovery_client(
             {"resources": [
-                {"name": "routes", "kind": "Route", "namespaced": True},
-                {"name": "routes/status", "kind": "Route", "namespaced": True},
+                _resource("routes", "Route", True),
+                _resource("routes/status", "Route", True),
             ]},
         )
 
@@ -100,15 +101,30 @@ class TestDiscoverGroupVersionResources:
         # a raw KeyError further down the line.
         api_client = _discovery_client(
             {"resources": [
-                {"name": "routes", "kind": "Route", "namespaced": True},
-                {"name": "broken", "namespaced": True},
-                {"kind": "AlsoBroken", "namespaced": True},
+                _resource("routes", "Route", True),
+                {"name": "broken", "namespaced": True, "verbs": ["list"]},
+                {"kind": "AlsoBroken", "namespaced": True, "verbs": ["list"]},
             ]},
         )
 
         result = oc._discover_group_version_resources(api_client, "route.openshift.io", "v1")
 
         assert [r["name"] for r in result] == ["routes"]
+
+    def test_resources_without_list_verb_are_skipped(self):
+        # projectrequests only supports "create"; listing it would fail in
+        # every namespace and show up as "?" and under "Fetch errors".
+        api_client = _discovery_client(
+            {"resources": [
+                _resource("projects", "Project", False),
+                _resource("projectrequests", "ProjectRequest", False, verbs=("create",)),
+                {"name": "noverbs", "kind": "NoVerbs", "namespaced": False},
+            ]},
+        )
+
+        result = oc._discover_group_version_resources(api_client, "project.openshift.io", "v1")
+
+        assert [r["name"] for r in result] == ["projects"]
 
 
 class TestGetOpenshiftResourceVersions:

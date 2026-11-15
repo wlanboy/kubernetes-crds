@@ -232,6 +232,63 @@ class TestGetCrdVersions:
         assert stable.instances_by_namespace == {"ns-a": 1}
         custom.list_namespaced_custom_object.assert_called_once()
 
+    def test_instances_are_counted_once_through_the_storage_version(self):
+        crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
+                    [("v1alpha1", True, False), ("v1", True, True)])
+        ext = MagicMock()
+        ext.list_custom_resource_definition.return_value = SimpleNamespace(items=[crd])
+
+        custom = MagicMock()
+        custom.list_namespaced_custom_object.return_value = {"items": [{}, {}]}
+
+        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
+             patch("kubectl.client.CustomObjectsApi", return_value=custom):
+            result = kubectl.get_crd_versions(namespace="ns-a")
+
+        [alpha, stable] = result[0].versions
+        assert alpha.instances_by_namespace == {}
+        assert alpha.fetch_errors == {}
+        assert stable.instances_by_namespace == {"ns-a": 2}
+        assert result[0].total_instances == 2
+        custom.list_namespaced_custom_object.assert_called_once_with(
+            group="example.io", version="v1", namespace="ns-a", plural="widgets",
+            _request_timeout=kubectl._REQUEST_TIMEOUT,
+        )
+
+    def test_falls_back_to_first_served_version_when_storage_version_is_not_served(self):
+        crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
+                    [("v1alpha1", False, True), ("v1beta1", True, False), ("v1", True, False)])
+        ext = MagicMock()
+        ext.list_custom_resource_definition.return_value = SimpleNamespace(items=[crd])
+
+        custom = MagicMock()
+        custom.list_namespaced_custom_object.return_value = {"items": [{}]}
+
+        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
+             patch("kubectl.client.CustomObjectsApi", return_value=custom):
+            result = kubectl.get_crd_versions(namespace="ns-a")
+
+        [alpha, beta, stable] = result[0].versions
+        assert alpha.instances_by_namespace == {}
+        assert beta.instances_by_namespace == {"ns-a": 1}
+        assert stable.instances_by_namespace == {}
+        custom.list_namespaced_custom_object.assert_called_once()
+
+    def test_crd_without_served_versions_is_not_queried(self):
+        crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
+                    [("v1", False, True)])
+        ext = MagicMock()
+        ext.list_custom_resource_definition.return_value = SimpleNamespace(items=[crd])
+
+        custom = MagicMock()
+
+        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
+             patch("kubectl.client.CustomObjectsApi", return_value=custom):
+            result = kubectl.get_crd_versions(namespace="ns-a")
+
+        assert result[0].total_instances == 0
+        custom.list_namespaced_custom_object.assert_not_called()
+
     def test_api_exception_is_swallowed_and_leaves_zero_instances(self):
         crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
                     [("v1", True, True)])

@@ -59,12 +59,15 @@ def _discover_group_version_resources(api_client: client.ApiClient, group: str,
         return []
     if body is None:
         return []
-    # Skip subresources such as "routes/status", and any entry missing the
-    # fields we rely on downstream (name, kind are required by the
-    # APIResourceList schema but discovery responses are cluster-supplied).
+    # Skip subresources such as "routes/status", resources that can't be
+    # listed (e.g. create-only projectrequests or the *reviews in
+    # authorization.openshift.io), and any entry missing the fields we rely on
+    # downstream (name, kind are required by the APIResourceList schema but
+    # discovery responses are cluster-supplied).
     return [
         r for r in body.get("resources", [])
         if r.get("name") and "/" not in r["name"] and r.get("kind")
+        and "list" in (r.get("verbs") or [])
     ]
 
 

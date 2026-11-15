@@ -193,6 +193,9 @@ class CRDVersionInfo:
     storage: bool
     deprecated: bool = False
     deprecation_warning: str | None = None
+    # Only filled for the version instances are counted through (the storage
+    # version, see _counting_version); empty for every other version, since a
+    # list call on those would return the same objects again, just converted.
     instances_by_namespace: dict[str, int] = field(default_factory=dict)
     # Namespace (or "(cluster)" for cluster-scoped resources) -> failure reason,
     # for namespaces where the instance count could not be fetched at all (e.g.
@@ -247,9 +250,31 @@ class CRDVersionedInfo:
         return [v for v in self.stored_versions if v != current]
 
 
+def _counting_version(versions: list[Any]) -> str | None:
+    """Pick the one version through which a CRD's instances are counted.
+
+    A list call against any served version returns *all* objects of the
+    resource, converted to that version by the API server, so counting every
+    served version would report the same objects once per version (and, with
+    a conversion webhook, convert all of them once per version). Counting
+    once through the storage version avoids both; if the storage version is
+    not served, the first served version is used instead.
+    """
+    served = [v for v in versions if v.served]
+    storage = next((v for v in served if v.storage), None)
+    chosen = storage or next(iter(served), None)
+    return chosen.name if chosen is not None else None
+
+
 def get_crd_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
-    """List every CRD together with all of its API versions and, per served
-    version, the instance count broken down by namespace.
+    """List every CRD together with all of its API versions and the instance
+    count broken down by namespace.
+
+    Instances are counted once per CRD, through the storage version (see
+    ``_counting_version``); only that version carries ``instances_by_namespace``
+    and ``fetch_errors``. Which version clients actually use cannot be told
+    from a list call — see ``status.storedVersions`` and the API server metric
+    ``apiserver_requested_deprecated_apis`` for that.
 
     If ``namespace`` is given, only namespaced CRDs are inspected and only
     instances in that namespace are counted (cluster-scoped CRDs have no
@@ -301,6 +326,7 @@ def get_crd_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
             if names_accepted_cond is not None and names_accepted_cond.status != "True" else None,
         )
 
+        counted_version = _counting_version(spec.versions or [])
         for v in (spec.versions or []):
             vinfo = CRDVersionInfo(
                 version=v.name, served=v.served, storage=v.storage,
@@ -308,7 +334,7 @@ def get_crd_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
                 deprecation_warning=getattr(v, "deprecation_warning", None),
             )
 
-            if v.served:
+            if v.name == counted_version:
                 gvr = GroupVersionResource(group=spec.group, version=v.name, plural=spec.names.plural)
                 if is_namespaced:
                     vinfo.instances_by_namespace, vinfo.fetch_errors = _count_instances_by_namespace(

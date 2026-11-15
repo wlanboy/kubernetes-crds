@@ -121,7 +121,9 @@ def _print_fetch_errors(crds: list[CRDVersionedInfo]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="List all CRDs in a Kubernetes cluster with every API version "
-                    "and, per version, the instance count per namespace.",
+                    "and the instance count per namespace. Instances are counted once "
+                    "per CRD through its storage version; the INSTANCES column is only "
+                    "filled in that version's row.",
     )
     parser.add_argument(
         "-n", "--namespace",
@@ -132,7 +134,7 @@ def main() -> int:
     parser.add_argument(
         "--unused",
         action="store_true",
-        help="Only list CRDs that have no instances in any version/namespace.",
+        help="Only list CRDs that have no instances in any namespace.",
     )
     parser.add_argument(
         "-g", "--group",
