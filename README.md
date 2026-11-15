@@ -43,6 +43,10 @@ python main.py [-n NAMESPACE] [--unused] [-g GROUP] [--name NAME] [--openshift] 
   CRDs, bei denen die Instanzanzahl in mindestens einem Namespace nicht ermittelt
   werden konnte (siehe **Fetch errors** unten), gelten nicht als bestätigt
   unused und tauchen stattdessen im Abschnitt **Unclear** auf.
+  Zusammen mit `-n NAMESPACE` prüft das Tool nur diesen einen Namespace. Die
+  Liste heißt dann „CRDs without instances in namespace NAMESPACE (other
+  namespaces not checked)“. Eine CRD daraus kann in anderen Namespaces
+  Instanzen haben und ist deshalb kein Löschkandidat.
 - `--openshift`: Bezieht zusätzlich OpenShift-spezifische API-Ressourcen mit ein
   (z.B. `Route`, `BuildConfig`, `DeploymentConfig`), die als eingebaute
   aggregierte APIs in `*.openshift.io`-Gruppen laufen und daher keine

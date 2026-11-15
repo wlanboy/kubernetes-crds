@@ -134,7 +134,8 @@ def main() -> int:
     parser.add_argument(
         "--unused",
         action="store_true",
-        help="Only list CRDs that have no instances in any namespace.",
+        help="Only list CRDs that have no instances in any namespace. "
+             "Combined with -n, only that namespace is checked.",
     )
     parser.add_argument(
         "-g", "--group",
@@ -211,8 +212,17 @@ def main() -> int:
         unused_crds = [
             crd for crd in crds if crd.total_instances == 0 and not _has_fetch_errors(crd)
         ]
+        if args.namespace is not None:
+            # Only this namespace was counted, so "unused" would overstate it:
+            # a CRD may have plenty of instances elsewhere.
+            scope_note = f"in namespace {args.namespace} (other namespaces not checked)"
+            if not unused_crds:
+                print(f"No CRDs without instances {scope_note}.")
+            else:
+                print(f"CRDs without instances {scope_note}:")
         if not unused_crds:
-            print("No unused CRDs found.")
+            if args.namespace is None:
+                print("No unused CRDs found.")
         else:
             rows = [
                 (crd.name, crd.group, crd.kind, "Namespaced" if crd.namespaced else "Cluster")

@@ -224,6 +224,42 @@ class TestMain:
         assert exit_code == 0
         assert "No unused CRDs found." in capsys.readouterr().out
 
+    def test_unused_with_namespace_labels_result_as_namespace_only(self, capsys, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["main.py", "--unused", "-n", "team-a"])
+        crds = [_crd_info("gadgets.example.io", "example.io", "Gadget", True, [_version("v1")])]
+
+        with patch("main.load_config"), \
+                patch("main.get_crd_versions", return_value=crds) as get_versions:
+            main.main()
+
+        get_versions.assert_called_once_with(namespace="team-a")
+        out = capsys.readouterr().out
+        assert "CRDs without instances in namespace team-a (other namespaces not checked):" in out
+        assert "gadgets.example.io" in out
+        assert "No unused CRDs found." not in out
+
+    def test_unused_with_namespace_prints_namespace_message_when_none_found(
+            self, capsys, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["main.py", "--unused", "-n", "team-a"])
+        crds = [_crd_info("widgets.example.io", "example.io", "Widget", True,
+                           [_version("v1", instances={"team-a": 1})])]
+
+        with patch("main.load_config"), patch("main.get_crd_versions", return_value=crds):
+            main.main()
+
+        out = capsys.readouterr().out
+        assert "No CRDs without instances in namespace team-a (other namespaces not checked)." in out
+        assert "No unused CRDs found." not in out
+
+    def test_unused_without_namespace_has_no_namespace_note(self, capsys, monkeypatch):
+        monkeypatch.setattr(sys, "argv", ["main.py", "--unused"])
+        crds = [_crd_info("gadgets.example.io", "example.io", "Gadget", True, [_version("v1")])]
+
+        with patch("main.load_config"), patch("main.get_crd_versions", return_value=crds):
+            main.main()
+
+        assert "other namespaces not checked" not in capsys.readouterr().out
+
     def test_each_namespace_with_instances_gets_its_own_row(self, capsys, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["main.py"])
         crds = [_crd_info("widgets.example.io", "example.io", "Widget", True,
