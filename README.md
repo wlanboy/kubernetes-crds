@@ -1,7 +1,7 @@
 # kubernetes-crds
 
 Dieses Tool dient dazu, die CustomResourceDefinitions (CRDs) eines Kubernetes-Clusters zu erfassen und auszuwerten. Es listet alle CRDs samt ihrer API-Versionen auf.
-In einer Tabelle wird gezeigt, welche Version jeweils "served" bzw. "storage" ist, ob die CRD eine `Webhook`-Konversionsstrategie verwendet (`spec.conversion.strategy`), und ermittelt die Anzahl der tatsächlich existierenden Instanzen je Namespace (bzw. clusterweit bei cluster-scoped CRDs). 
+In einer Tabelle wird gezeigt, welche Version jeweils "served" bzw. "storage" ist, ob die CRD eine `Webhook`-Konversionsstrategie verwendet (`spec.conversion.strategy`), und ermittelt die Anzahl der Instanzen je Namespace (bzw. clusterweit bei cluster-scoped CRDs). 
 Dadurch lässt sich nicht nur nachvollziehen, welche CRDs im Cluster installiert sind und wie sie genutzt werden, sondern auch, welche CRDs keine oder kaum Instanzen besitzen – also ungenutzte oder veraltete CRDs, die Kandidaten für eine Bereinigung sind.
 
 ## Installation
@@ -38,8 +38,8 @@ python main.py [-n NAMESPACE] [--unused] [-g GROUP] [--name NAME] [--openshift] 
   Substring enthält (Groß-/Kleinschreibung wird ignoriert). Lässt sich mit
   `-g` kombinieren, um z.B. bei Clustern mit vielen CRDs (cert-manager,
   Prometheus-Operator, ...) gezielt einzugrenzen.
-- `--unused`: Listet nur die CRDs auf, die in keiner Version/keinem Namespace
-  Instanzen besitzen – praktisch, um Kandidaten für eine Bereinigung zu finden.
+- `--unused`: Listet nur die CRDs auf, die in keinem Namespace Instanzen
+  besitzen – praktisch, um Kandidaten für eine Bereinigung zu finden.
   CRDs, bei denen die Instanzanzahl in mindestens einem Namespace nicht ermittelt
   werden konnte (siehe **Fetch errors** unten), gelten nicht als bestätigt
   unused und tauchen stattdessen im Abschnitt **Unclear** auf.
@@ -56,6 +56,22 @@ python main.py [-n NAMESPACE] [--unused] [-g GROUP] [--name NAME] [--openshift] 
 
 Bei fehlender oder ungültiger kubeconfig bricht das Tool mit einer klaren
 Fehlermeldung und Exitcode 1 ab, statt einen rohen Stacktrace auszugeben.
+
+Die Spalte **INSTANCES** ist nur in der Zeile der Storage-Version gefüllt, alle
+anderen Versionen zeigen `-`. Der API-Server liefert nämlich bei einem
+List-Aufruf auf jede served Version alle Objekte der Ressource, nur in die
+angefragte Version konvertiert. Würde das Tool jede Version einzeln zählen,
+tauchten dieselben Objekte mehrfach auf. Deshalb zählt es einmal pro CRD über
+die Storage-Version (ist die nicht served, über die erste served Version).
+
+Ob eine ältere Version noch von Clients verwendet wird, lässt sich aus einem
+List-Aufruf nicht ablesen. Dafür gibt es zwei andere Quellen:
+
+- `status.storedVersions` der CRD zeigt, in welchen Versionen noch Objekte in
+  etcd liegen (siehe Abschnitt **Storage version migration candidates** unten).
+- Die API-Server-Metrik `apiserver_requested_deprecated_apis` zeigt, welche als
+  `deprecated` markierten Versionen seit dem Start des API-Servers angefragt
+  wurden.
 
 Die Spalte **CONVERSION** zeigt `Webhook`, wenn die CRD auf einen Konversions-
 Webhook angewiesen ist, um zwischen ihren Versionen zu übersetzen (statt `None`
