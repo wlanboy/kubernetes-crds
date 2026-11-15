@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from kubernetes.client.exceptions import ApiException
 
-import kubectl
+import counting
 import oc
 
 
@@ -76,7 +76,7 @@ class TestDiscoverGroupVersionResources:
             "GET", "/apis/route.openshift.io/v1", auth_settings=["BearerToken"],
         )
         api_client.call_api.assert_called_once_with(
-            *api_client.param_serialize.return_value, _request_timeout=oc._REQUEST_TIMEOUT,
+            *api_client.param_serialize.return_value, _request_timeout=counting.REQUEST_TIMEOUT,
         )
 
     def test_none_body_is_treated_as_no_resources(self):
@@ -151,7 +151,7 @@ class TestGetOpenshiftResourceVersions:
         with patch("oc.client.ApisApi", return_value=apis_api), \
              patch("oc.client.ApiClient", return_value=api_client), \
              patch("oc.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
+             patch("crds.client.CoreV1Api", return_value=v1):
             result = oc.get_openshift_resource_versions(namespace=None)
 
         assert len(result) == 1
@@ -181,7 +181,7 @@ class TestGetOpenshiftResourceVersions:
         with patch("oc.client.ApisApi", return_value=apis_api), \
              patch("oc.client.ApiClient", return_value=api_client), \
              patch("oc.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
+             patch("crds.client.CoreV1Api", return_value=v1):
             without_filter = oc.get_openshift_resource_versions(namespace=None)
             with_filter = oc.get_openshift_resource_versions(namespace="ns-a")
 
@@ -207,15 +207,15 @@ class TestGetOpenshiftResourceVersions:
         with patch("oc.client.ApisApi", return_value=apis_api), \
              patch("oc.client.ApiClient", return_value=api_client), \
              patch("oc.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
+             patch("crds.client.CoreV1Api", return_value=v1):
             result = oc.get_openshift_resource_versions(namespace="ns-a")
 
         assert result[0].versions[0].instances_by_namespace == {"ns-a": 2}
         v1.list_namespace.assert_not_called()
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="route.openshift.io", version="v1", namespace="ns-a", plural="routes",
-            _request_timeout=oc._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
+            _request_timeout=counting.REQUEST_TIMEOUT,
+            _headers=counting._METADATA_ONLY_HEADERS,
         )
 
     def test_api_exception_on_cluster_scoped_resource_is_recorded_as_fetch_error(self):
@@ -238,7 +238,7 @@ class TestGetOpenshiftResourceVersions:
         with patch("oc.client.ApisApi", return_value=apis_api), \
              patch("oc.client.ApiClient", return_value=api_client), \
              patch("oc.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
+             patch("crds.client.CoreV1Api", return_value=v1):
             result = oc.get_openshift_resource_versions(namespace=None)
 
         assert result[0].versions[0].instances_by_namespace == {}

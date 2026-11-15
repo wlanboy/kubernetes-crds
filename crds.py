@@ -1,8 +1,7 @@
-"""Kubernetes data collection — core: namespaces, CRDs, adoption."""
+"""Kubernetes data collection via the Python client — core: namespaces, CRDs, adoption."""
 from __future__ import annotations
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -12,37 +11,15 @@ from kubernetes.client import (
     V1CustomResourceDefinitionList,
     V1NamespaceList,
 )
-from kubernetes.client.exceptions import ApiException
+
+from counting import (
+    REQUEST_TIMEOUT,
+    GroupVersionResource,
+    count_cluster_scoped_instances,
+    count_instances_by_namespace,
+)
 
 logger = logging.getLogger(__name__)
-
-# Max concurrent API calls when fanning a single group/version out across namespaces.
-_MAX_WORKERS = 10
-
-# Per-request timeout (seconds) for every Kubernetes API call. Without this, a
-# misbehaving apiserver (e.g. a CRD with a broken conversion webhook — the
-# apiserver's watch-cache reflector for that resource can hang indefinitely
-# trying to reach it, even for unrelated namespaces/versions) blocks the
-# underlying HTTP call forever: the generated client only wraps SSL errors
-# into ApiException, so a read timeout otherwise never surfaces at all.
-_REQUEST_TIMEOUT = 30
-
-# Pseudo-namespace under which cluster-scoped resources' instance counts are
-# recorded, since they have no real namespace to key by.
-CLUSTER_SCOPE = "(cluster)"
-
-# Pseudo-namespace under which a failed cluster-wide list of a namespaced
-# resource is recorded in fetch_errors (the count is unknown for every
-# namespace, not for one in particular).
-ALL_NAMESPACES = "(all namespaces)"
-
-# Ask the apiserver for metadata only (PartialObjectMetadataList) instead of
-# full object bodies — counting needs nothing else. The trailing plain
-# application/json lets servers without metadata-only support (e.g. some
-# aggregated APIs) answer with the full list instead of 406 Not Acceptable.
-_METADATA_ONLY_HEADERS = {
-    "Accept": "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1,application/json",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -64,7 +41,7 @@ def load_config(*, verify_ssl: bool = True) -> None:
 
     # Retrying a request that failed because the apiserver itself is stuck
     # (e.g. its watch-cache reflector is wedged behind a broken CRD conversion
-    # webhook) just multiplies _REQUEST_TIMEOUT by the retry count instead of
+    # webhook) just multiplies REQUEST_TIMEOUT by the retry count instead of
     # helping — one attempt per call is enough given callers already treat a
     # timeout as "no data available" and move on.
     cfg = client.Configuration.get_default_copy()
@@ -76,150 +53,18 @@ def load_config(*, verify_ssl: bool = True) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Data models
-# ---------------------------------------------------------------------------
-
-@dataclass(frozen=True)
-class GroupVersionResource:
-    """The (group, version, plural) triple identifying a custom resource type
-    — travels together through every listing/counting call below."""
-    group: str
-    version: str
-    plural: str
-
-
-# ---------------------------------------------------------------------------
 # Namespace listing
 # ---------------------------------------------------------------------------
 
 def get_namespaces() -> list[str]:
     v1 = client.CoreV1Api()
-    ns_list = cast(V1NamespaceList, v1.list_namespace(_request_timeout=_REQUEST_TIMEOUT))
+    ns_list = cast(V1NamespaceList, v1.list_namespace(_request_timeout=REQUEST_TIMEOUT))
     return [
         ns.metadata.name for ns in (ns_list.items or [])
         if ns.metadata is not None and ns.metadata.name is not None
     ]
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
-
-def _custom_list(custom: client.CustomObjectsApi, gvr: GroupVersionResource, *,
-                 namespace: str | None) -> dict[str, Any]:
-    if namespace is not None:
-        result = custom.list_namespaced_custom_object(
-            group=gvr.group, version=gvr.version, namespace=namespace, plural=gvr.plural,
-            _request_timeout=_REQUEST_TIMEOUT, _headers=_METADATA_ONLY_HEADERS,
-        )
-    else:
-        result = custom.list_cluster_custom_object(
-            group=gvr.group, version=gvr.version, plural=gvr.plural,
-            _request_timeout=_REQUEST_TIMEOUT, _headers=_METADATA_ONLY_HEADERS,
-        )
-    return cast(dict[str, Any], result)
-
-
-def _count_instances_by_namespace(
-    custom: client.CustomObjectsApi, gvr: GroupVersionResource, *, namespaces: list[str],
-    cluster_wide: bool = False,
-) -> tuple[dict[str, int], dict[str, str]]:
-    """Count instances of a namespaced gvr, broken down by namespace.
-
-    With ``cluster_wide`` set, a single list across all namespaces is tried
-    first and grouped by ``metadata.namespace`` — one request instead of one
-    per namespace. Only if that is forbidden (403, e.g. a user with RBAC in
-    some namespaces only) does it fall back to listing each of ``namespaces``
-    separately. Any other failure of the cluster-wide list (timeout, 5xx) is
-    recorded under ALL_NAMESPACES rather than retried per namespace, which
-    would just repeat the same failure once per namespace.
-
-    Returns (counts, errors): ``errors`` maps namespace -> failure reason for
-    namespaces where the count could not be determined at all, so callers can
-    tell "confirmed zero instances" apart from "instance count unknown".
-    """
-    if cluster_wide:
-        try:
-            resp = _custom_list(custom, gvr, namespace=None)
-        except ApiException as e:
-            if e.status != 403:
-                return {}, _cluster_wide_error(gvr, e)
-            logger.debug(
-                "Cluster-wide list of %s/%s %s forbidden, falling back to per-namespace lists",
-                gvr.group, gvr.version, gvr.plural,
-            )
-        except urllib3.exceptions.HTTPError as e:
-            return {}, _cluster_wide_error(gvr, e)
-        else:
-            return _group_by_namespace(resp.get("items", [])), {}
-
-    return _count_per_namespace(custom, gvr, namespaces=namespaces)
-
-
-def _cluster_wide_error(gvr: GroupVersionResource, e: Exception) -> dict[str, str]:
-    logger.debug(
-        "Failed to list %s/%s %s across all namespaces: %s", gvr.group, gvr.version, gvr.plural, e,
-    )
-    return {ALL_NAMESPACES: _error_reason(e)}
-
-
-def _group_by_namespace(items: list[dict[str, Any]]) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for item in items:
-        ns = (item.get("metadata") or {}).get("namespace")
-        if ns:
-            counts[ns] = counts.get(ns, 0) + 1
-    return counts
-
-
-def _count_per_namespace(
-    custom: client.CustomObjectsApi, gvr: GroupVersionResource, *, namespaces: list[str],
-) -> tuple[dict[str, int], dict[str, str]]:
-    """One list call per namespace, run concurrently."""
-    if not namespaces:
-        return {}, {}
-
-    def _count(ns: str) -> tuple[str, int | None, str | None]:
-        try:
-            resp = _custom_list(custom, gvr, namespace=ns)
-            return ns, len(resp.get("items", [])), None
-        except (ApiException, urllib3.exceptions.HTTPError) as e:
-            logger.debug(
-                "Failed to list %s/%s %s in namespace %s: %s",
-                gvr.group, gvr.version, gvr.plural, ns, e,
-            )
-            return ns, None, _error_reason(e)
-
-    with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(namespaces))) as pool:
-        results = list(pool.map(_count, namespaces))
-
-    counts = {ns: count for ns, count, _ in results if count}
-    errors = {ns: error for ns, _, error in results if error is not None}
-    return counts, errors
-
-
-def _count_cluster_scoped_instances(
-    custom: client.CustomObjectsApi, gvr: GroupVersionResource,
-) -> tuple[dict[str, int], dict[str, str]]:
-    """Count gvr instances for a cluster-scoped resource (no namespace to fan
-    out over). Returns (counts, errors) keyed by CLUSTER_SCOPE, matching the
-    shape of _count_instances_by_namespace so callers can treat both the same."""
-    try:
-        resp = _custom_list(custom, gvr, namespace=None)
-        count = len(resp.get("items", []))
-        return ({CLUSTER_SCOPE: count} if count else {}), {}
-    except (ApiException, urllib3.exceptions.HTTPError) as e:
-        logger.debug(
-            "Failed to list %s/%s %s (cluster-scoped): %s", gvr.group, gvr.version, gvr.plural, e,
-        )
-        return {}, {CLUSTER_SCOPE: _error_reason(e)}
-
-
-def _error_reason(e: Exception) -> str:
-    """Short, human-readable description of an API failure. ApiException.reason
-    is a concise HTTP reason phrase ("Forbidden", "Too Many Requests"); str(e)
-    on the exception itself would dump the full response headers and body."""
-    return getattr(e, "reason", None) or str(e)
 
 
 def _describe_conversion_webhook(conversion: Any) -> tuple[str | None, bool]:
@@ -349,7 +194,7 @@ def get_crd_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
 
     crd_list = cast(
         V1CustomResourceDefinitionList,
-        ext.list_custom_resource_definition(_request_timeout=_REQUEST_TIMEOUT),
+        ext.list_custom_resource_definition(_request_timeout=REQUEST_TIMEOUT),
     )
     result: list[CRDVersionedInfo] = []
 
@@ -397,11 +242,11 @@ def get_crd_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
             if v.name == counted_version:
                 gvr = GroupVersionResource(group=spec.group, version=v.name, plural=spec.names.plural)
                 if is_namespaced:
-                    vinfo.instances_by_namespace, vinfo.fetch_errors = _count_instances_by_namespace(
+                    vinfo.instances_by_namespace, vinfo.fetch_errors = count_instances_by_namespace(
                         custom, gvr, namespaces=namespaces_to_scan, cluster_wide=namespace is None,
                     )
                 else:
-                    vinfo.instances_by_namespace, vinfo.fetch_errors = _count_cluster_scoped_instances(
+                    vinfo.instances_by_namespace, vinfo.fetch_errors = count_cluster_scoped_instances(
                         custom, gvr,
                     )
 

@@ -325,8 +325,8 @@ EOF
 # noch als v1alpha2 in etcd; main.py listet über die neue Storage-Version v1,
 # der API-Server muss dafür konvertieren, was mangels erreichbarem Webhook
 # fehlschlägt.
-# main.py selbst fängt das pro Request ab (siehe _count_instances_by_namespace
-# in kubectl.py) — GEFÄHRLICH ist trotzdem der API-Server: der hängt am nicht
+# main.py selbst fängt das pro Request ab (siehe count_instances_by_namespace
+# in counting.py) — GEFÄHRLICH ist trotzdem der API-Server: der hängt am nicht
 # erreichbaren Webhook-Ziel und kann per API Priority & Fairness den gesamten
 # Cluster clusterweit drosseln (429 auch in unbeteiligten Namespaces). Deshalb
 # nur mit explizitem --with-broken-webhook-Flag und nur gegen Wegwerf-Cluster.

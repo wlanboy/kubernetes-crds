@@ -11,15 +11,13 @@ from kubernetes import client
 from kubernetes.client import V1APIGroupList
 from kubernetes.client.exceptions import ApiException
 
-from kubectl import (
-    _REQUEST_TIMEOUT,
-    CRDVersionedInfo,
-    CRDVersionInfo,
+from counting import (
+    REQUEST_TIMEOUT,
     GroupVersionResource,
-    _count_cluster_scoped_instances,
-    _count_instances_by_namespace,
-    get_namespaces,
+    count_cluster_scoped_instances,
+    count_instances_by_namespace,
 )
+from crds import CRDVersionedInfo, CRDVersionInfo, get_namespaces
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +28,7 @@ def _list_openshift_group_versions() -> list[tuple[str, str]]:
     """Return (group, preferred_version) for every installed *.openshift.io API group."""
     apis_api = client.ApisApi()
     group_list = cast(
-        V1APIGroupList, apis_api.get_api_versions(_request_timeout=_REQUEST_TIMEOUT),
+        V1APIGroupList, apis_api.get_api_versions(_request_timeout=REQUEST_TIMEOUT),
     )
     return [
         (group.name, group.preferred_version.version)
@@ -47,7 +45,7 @@ def _discover_group_version_resources(api_client: client.ApiClient, group: str,
         request = api_client.param_serialize(
             "GET", f"/apis/{group}/{version}", auth_settings=["BearerToken"],
         )
-        response = api_client.call_api(*request, _request_timeout=_REQUEST_TIMEOUT)
+        response = api_client.call_api(*request, _request_timeout=REQUEST_TIMEOUT)
         response.read()
         # response_deserialize raises ApiException for non-2xx statuses.
         body = cast(
@@ -72,7 +70,7 @@ def _discover_group_version_resources(api_client: client.ApiClient, group: str,
 
 
 def get_openshift_resource_versions(namespace: str | None = None) -> list[CRDVersionedInfo]:
-    """Like kubectl.get_crd_versions, but for built-in OpenShift API resources."""
+    """Like crds.get_crd_versions, but for built-in OpenShift API resources."""
     custom = client.CustomObjectsApi()
     api_client = client.ApiClient()
 
@@ -99,11 +97,11 @@ def get_openshift_resource_versions(namespace: str | None = None) -> list[CRDVer
 
             gvr = GroupVersionResource(group=group, version=version, plural=plural)
             if is_namespaced:
-                vinfo.instances_by_namespace, vinfo.fetch_errors = _count_instances_by_namespace(
+                vinfo.instances_by_namespace, vinfo.fetch_errors = count_instances_by_namespace(
                     custom, gvr, namespaces=namespaces_to_scan, cluster_wide=namespace is None,
                 )
             else:
-                vinfo.instances_by_namespace, vinfo.fetch_errors = _count_cluster_scoped_instances(
+                vinfo.instances_by_namespace, vinfo.fetch_errors = count_cluster_scoped_instances(
                     custom, gvr,
                 )
 

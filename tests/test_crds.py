@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 
 from kubernetes.client.exceptions import ApiException
 
-import kubectl
+import counting
+import crds
 
 
 def _ns(name: str, labels: dict[str, str] | None = None) -> SimpleNamespace:
@@ -68,25 +69,25 @@ def _crd(name: str, group: str, kind: str, plural: str, scope: str,
 
 class TestLoadConfig:
     def test_prefers_incluster_config(self):
-        with patch("kubectl.config.load_incluster_config") as incluster, \
-             patch("kubectl.config.load_kube_config") as kube:
-            kubectl.load_config()
+        with patch("crds.config.load_incluster_config") as incluster, \
+             patch("crds.config.load_kube_config") as kube:
+            crds.load_config()
 
         incluster.assert_called_once()
         kube.assert_not_called()
 
     def test_falls_back_to_kube_config_outside_cluster(self):
-        with patch("kubectl.config.load_incluster_config",
-                    side_effect=kubectl.config.ConfigException), \
-             patch("kubectl.config.load_kube_config") as kube:
-            kubectl.load_config()
+        with patch("crds.config.load_incluster_config",
+                    side_effect=crds.config.ConfigException), \
+             patch("crds.config.load_kube_config") as kube:
+            crds.load_config()
 
         kube.assert_called_once()
 
     def test_verify_ssl_true_disables_retries_but_leaves_verification_on(self):
-        with patch("kubectl.config.load_incluster_config"), \
-             patch("kubectl.client.Configuration.set_default") as set_default:
-            kubectl.load_config(verify_ssl=True)
+        with patch("crds.config.load_incluster_config"), \
+             patch("crds.client.Configuration.set_default") as set_default:
+            crds.load_config(verify_ssl=True)
 
         set_default.assert_called_once()
         applied_config = set_default.call_args[0][0]
@@ -94,9 +95,9 @@ class TestLoadConfig:
         assert applied_config.verify_ssl is True
 
     def test_verify_ssl_false_disables_certificate_verification(self):
-        with patch("kubectl.config.load_incluster_config"), \
-             patch("kubectl.client.Configuration.set_default") as set_default:
-            kubectl.load_config(verify_ssl=False)
+        with patch("crds.config.load_incluster_config"), \
+             patch("crds.client.Configuration.set_default") as set_default:
+            crds.load_config(verify_ssl=False)
 
         set_default.assert_called_once()
         applied_config = set_default.call_args[0][0]
@@ -112,36 +113,10 @@ class TestGetNamespaces:
             _ns("kube-system", None),
         ])
 
-        with patch("kubectl.client.CoreV1Api", return_value=fake_v1):
-            result = kubectl.get_namespaces()
+        with patch("crds.client.CoreV1Api", return_value=fake_v1):
+            result = crds.get_namespaces()
 
         assert result == ["default", "kube-system"]
-
-
-class TestCustomList:
-    def test_namespaced_calls_list_namespaced_custom_object(self):
-        custom = MagicMock()
-        gvr = kubectl.GroupVersionResource(group="g", version="v1", plural="things")
-        kubectl._custom_list(custom, gvr, namespace="ns1")
-
-        custom.list_namespaced_custom_object.assert_called_once_with(
-            group="g", version="v1", namespace="ns1", plural="things",
-            _request_timeout=kubectl._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
-        )
-        custom.list_cluster_custom_object.assert_not_called()
-
-    def test_cluster_scoped_calls_list_cluster_custom_object(self):
-        custom = MagicMock()
-        gvr = kubectl.GroupVersionResource(group="g", version="v1", plural="things")
-        kubectl._custom_list(custom, gvr, namespace=None)
-
-        custom.list_cluster_custom_object.assert_called_once_with(
-            group="g", version="v1", plural="things",
-            _request_timeout=kubectl._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
-        )
-        custom.list_namespaced_custom_object.assert_not_called()
 
 
 class TestGetCrdVersions:
@@ -161,10 +136,10 @@ class TestGetCrdVersions:
             {"metadata": {"name": "w3", "namespace": "ns-b"}},
         ]}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            result = kubectl.get_crd_versions(namespace=None)
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            result = crds.get_crd_versions(namespace=None)
 
         assert len(result) == 1
         [version] = result[0].versions
@@ -172,8 +147,8 @@ class TestGetCrdVersions:
         assert version.fetch_errors == {}
         custom.list_cluster_custom_object.assert_called_once_with(
             group="example.io", version="v1", plural="widgets",
-            _request_timeout=kubectl._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
+            _request_timeout=counting.REQUEST_TIMEOUT,
+            _headers=counting._METADATA_ONLY_HEADERS,
         )
         custom.list_namespaced_custom_object.assert_not_called()
 
@@ -196,10 +171,10 @@ class TestGetCrdVersions:
 
         custom.list_namespaced_custom_object.side_effect = list_namespaced
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            result = kubectl.get_crd_versions(namespace=None)
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            result = crds.get_crd_versions(namespace=None)
 
         [version] = result[0].versions
         assert version.instances_by_namespace == {"ns-a": 1}
@@ -218,14 +193,14 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_cluster_custom_object.side_effect = ApiException(status=504, reason="Gateway Timeout")
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            result = kubectl.get_crd_versions(namespace=None)
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            result = crds.get_crd_versions(namespace=None)
 
         [version] = result[0].versions
         assert version.instances_by_namespace == {}
-        assert version.fetch_errors == {kubectl.ALL_NAMESPACES: "Gateway Timeout"}
+        assert version.fetch_errors == {counting.ALL_NAMESPACES: "Gateway Timeout"}
         custom.list_namespaced_custom_object.assert_not_called()
 
     def test_namespace_argument_restricts_scan_to_single_namespace(self):
@@ -239,17 +214,17 @@ class TestGetCrdVersions:
 
         v1 = MagicMock()  # get_namespaces() must not be called in this mode
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].versions[0].instances_by_namespace == {"ns-a": 2}
         v1.list_namespace.assert_not_called()
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="example.io", version="v1", namespace="ns-a", plural="widgets",
-            _request_timeout=kubectl._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
+            _request_timeout=counting.REQUEST_TIMEOUT,
+            _headers=counting._METADATA_ONLY_HEADERS,
         )
 
     def test_cluster_scoped_crd_included_only_without_namespace_filter(self):
@@ -264,11 +239,11 @@ class TestGetCrdVersions:
         v1 = MagicMock()
         v1.list_namespace.return_value = SimpleNamespace(items=[])
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            without_filter = kubectl.get_crd_versions(namespace=None)
-            with_filter = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            without_filter = crds.get_crd_versions(namespace=None)
+            with_filter = crds.get_crd_versions(namespace="ns-a")
 
         assert len(without_filter) == 1
         assert without_filter[0].versions[0].instances_by_namespace == {"(cluster)": 1}
@@ -283,9 +258,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": [{}]}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         [alpha, stable] = result[0].versions
         assert alpha.served is False
@@ -302,9 +277,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": [{}, {}]}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         [alpha, stable] = result[0].versions
         assert alpha.instances_by_namespace == {}
@@ -313,8 +288,8 @@ class TestGetCrdVersions:
         assert result[0].total_instances == 2
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="example.io", version="v1", namespace="ns-a", plural="widgets",
-            _request_timeout=kubectl._REQUEST_TIMEOUT,
-            _headers=kubectl._METADATA_ONLY_HEADERS,
+            _request_timeout=counting.REQUEST_TIMEOUT,
+            _headers=counting._METADATA_ONLY_HEADERS,
         )
 
     def test_falls_back_to_first_served_version_when_storage_version_is_not_served(self):
@@ -326,9 +301,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": [{}]}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         [alpha, beta, stable] = result[0].versions
         assert alpha.instances_by_namespace == {}
@@ -344,9 +319,9 @@ class TestGetCrdVersions:
 
         custom = MagicMock()
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].total_instances == 0
         custom.list_namespaced_custom_object.assert_not_called()
@@ -360,9 +335,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.side_effect = ApiException(status=403, reason="Forbidden")
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].versions[0].instances_by_namespace == {}
         assert "ns-a" in result[0].versions[0].fetch_errors
@@ -379,10 +354,10 @@ class TestGetCrdVersions:
         v1 = MagicMock()
         v1.list_namespace.return_value = SimpleNamespace(items=[])
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
-             patch("kubectl.client.CoreV1Api", return_value=v1):
-            result = kubectl.get_crd_versions(namespace=None)
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom), \
+             patch("crds.client.CoreV1Api", return_value=v1):
+            result = crds.get_crd_versions(namespace=None)
 
         assert result[0].versions[0].instances_by_namespace == {}
         assert "(cluster)" in result[0].versions[0].fetch_errors
@@ -396,9 +371,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert [r.group for r in result] == ["agroup.io", "bgroup.io"]
 
@@ -411,9 +386,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         [alpha, stable] = result[0].versions
         assert alpha.deprecated is True
@@ -431,9 +406,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_strategy == "Webhook"
 
@@ -446,9 +421,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_strategy == "None"
 
@@ -465,9 +440,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_webhook_target == "widgets-webhook.widgets-system:8443/convert"
         assert result[0].conversion_webhook_ca_bundle_present is True
@@ -484,9 +459,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_webhook_target == "widgets-webhook.widgets-system:443"
         assert result[0].conversion_webhook_ca_bundle_present is False
@@ -503,9 +478,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_webhook_target == "https://webhook.example.com/convert"
         assert result[0].conversion_webhook_ca_bundle_present is True
@@ -519,9 +494,9 @@ class TestGetCrdVersions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].conversion_webhook_target is None
         assert result[0].conversion_webhook_ca_bundle_present is False
@@ -537,9 +512,9 @@ class TestStatusConditions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].established is True
         assert result[0].names_accepted is True
@@ -559,9 +534,9 @@ class TestStatusConditions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].established is True
         assert result[0].names_accepted is True
@@ -579,9 +554,9 @@ class TestStatusConditions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].established is False
         assert result[0].established_message == "not all requests are served"
@@ -601,9 +576,9 @@ class TestStatusConditions:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].names_accepted is False
         assert result[0].names_accepted_message == "widgets.example.io already in use"
@@ -620,9 +595,9 @@ class TestStorageVersionMigration:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].storage_version == "v1"
         assert result[0].pending_migration_versions == []
@@ -637,8 +612,8 @@ class TestStorageVersionMigration:
         custom = MagicMock()
         custom.list_namespaced_custom_object.return_value = {"items": []}
 
-        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
-             patch("kubectl.client.CustomObjectsApi", return_value=custom):
-            result = kubectl.get_crd_versions(namespace="ns-a")
+        with patch("crds.client.ApiextensionsV1Api", return_value=ext), \
+             patch("crds.client.CustomObjectsApi", return_value=custom):
+            result = crds.get_crd_versions(namespace="ns-a")
 
         assert result[0].pending_migration_versions == ["v1alpha1"]

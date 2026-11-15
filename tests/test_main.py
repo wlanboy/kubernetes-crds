@@ -8,7 +8,7 @@ from kubernetes.client.exceptions import ApiException
 from kubernetes.config import ConfigException
 
 import main
-from kubectl import CRDVersionedInfo, CRDVersionInfo
+from crds import CRDVersionedInfo, CRDVersionInfo
 
 
 def _version(version: str, served: bool = True, storage: bool = True,
