@@ -100,7 +100,7 @@ def get_openshift_resource_versions(namespace: str | None = None) -> list[CRDVer
             gvr = GroupVersionResource(group=group, version=version, plural=plural)
             if is_namespaced:
                 vinfo.instances_by_namespace, vinfo.fetch_errors = _count_instances_by_namespace(
-                    custom, gvr, namespaces=namespaces_to_scan,
+                    custom, gvr, namespaces=namespaces_to_scan, cluster_wide=namespace is None,
                 )
             else:
                 vinfo.instances_by_namespace, vinfo.fetch_errors = _count_cluster_scoped_instances(

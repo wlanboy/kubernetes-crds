@@ -127,6 +127,7 @@ class TestCustomList:
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="g", version="v1", namespace="ns1", plural="things",
             _request_timeout=kubectl._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
         )
         custom.list_cluster_custom_object.assert_not_called()
 
@@ -138,6 +139,7 @@ class TestCustomList:
         custom.list_cluster_custom_object.assert_called_once_with(
             group="g", version="v1", plural="things",
             _request_timeout=kubectl._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
         )
         custom.list_namespaced_custom_object.assert_not_called()
 
@@ -153,11 +155,11 @@ class TestGetCrdVersions:
         v1.list_namespace.return_value = SimpleNamespace(items=[_ns("ns-a"), _ns("ns-b")])
 
         custom = MagicMock()
-
-        def list_namespaced(group, version, namespace, plural, **kwargs):
-            return {"items": [{}]} if namespace == "ns-a" else {"items": []}
-
-        custom.list_namespaced_custom_object.side_effect = list_namespaced
+        custom.list_cluster_custom_object.return_value = {"items": [
+            {"metadata": {"name": "w1", "namespace": "ns-a"}},
+            {"metadata": {"name": "w2", "namespace": "ns-a"}},
+            {"metadata": {"name": "w3", "namespace": "ns-b"}},
+        ]}
 
         with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
              patch("kubectl.client.CustomObjectsApi", return_value=custom), \
@@ -166,7 +168,65 @@ class TestGetCrdVersions:
 
         assert len(result) == 1
         [version] = result[0].versions
+        assert version.instances_by_namespace == {"ns-a": 2, "ns-b": 1}
+        assert version.fetch_errors == {}
+        custom.list_cluster_custom_object.assert_called_once_with(
+            group="example.io", version="v1", plural="widgets",
+            _request_timeout=kubectl._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
+        )
+        custom.list_namespaced_custom_object.assert_not_called()
+
+    def test_forbidden_cluster_wide_list_falls_back_to_per_namespace_lists(self):
+        crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
+                    [("v1", True, True)])
+        ext = MagicMock()
+        ext.list_custom_resource_definition.return_value = SimpleNamespace(items=[crd])
+
+        v1 = MagicMock()
+        v1.list_namespace.return_value = SimpleNamespace(items=[_ns("ns-a"), _ns("ns-b")])
+
+        custom = MagicMock()
+        custom.list_cluster_custom_object.side_effect = ApiException(status=403, reason="Forbidden")
+
+        def list_namespaced(group, version, namespace, plural, **kwargs):
+            if namespace == "ns-b":
+                raise ApiException(status=403, reason="Forbidden")
+            return {"items": [{}]}
+
+        custom.list_namespaced_custom_object.side_effect = list_namespaced
+
+        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
+             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
+             patch("kubectl.client.CoreV1Api", return_value=v1):
+            result = kubectl.get_crd_versions(namespace=None)
+
+        [version] = result[0].versions
         assert version.instances_by_namespace == {"ns-a": 1}
+        assert version.fetch_errors == {"ns-b": "Forbidden"}
+        assert custom.list_namespaced_custom_object.call_count == 2
+
+    def test_other_cluster_wide_failure_is_recorded_once_without_fallback(self):
+        crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
+                    [("v1", True, True)])
+        ext = MagicMock()
+        ext.list_custom_resource_definition.return_value = SimpleNamespace(items=[crd])
+
+        v1 = MagicMock()
+        v1.list_namespace.return_value = SimpleNamespace(items=[_ns("ns-a"), _ns("ns-b")])
+
+        custom = MagicMock()
+        custom.list_cluster_custom_object.side_effect = ApiException(status=504, reason="Gateway Timeout")
+
+        with patch("kubectl.client.ApiextensionsV1Api", return_value=ext), \
+             patch("kubectl.client.CustomObjectsApi", return_value=custom), \
+             patch("kubectl.client.CoreV1Api", return_value=v1):
+            result = kubectl.get_crd_versions(namespace=None)
+
+        [version] = result[0].versions
+        assert version.instances_by_namespace == {}
+        assert version.fetch_errors == {kubectl.ALL_NAMESPACES: "Gateway Timeout"}
+        custom.list_namespaced_custom_object.assert_not_called()
 
     def test_namespace_argument_restricts_scan_to_single_namespace(self):
         crd = _crd("widgets.example.io", "example.io", "Widget", "widgets", "Namespaced",
@@ -189,6 +249,7 @@ class TestGetCrdVersions:
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="example.io", version="v1", namespace="ns-a", plural="widgets",
             _request_timeout=kubectl._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
         )
 
     def test_cluster_scoped_crd_included_only_without_namespace_filter(self):
@@ -253,6 +314,7 @@ class TestGetCrdVersions:
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="example.io", version="v1", namespace="ns-a", plural="widgets",
             _request_timeout=kubectl._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
         )
 
     def test_falls_back_to_first_served_version_when_storage_version_is_not_served(self):

@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from kubernetes.client.exceptions import ApiException
 
+import kubectl
 import oc
 
 
@@ -139,7 +140,9 @@ class TestGetOpenshiftResourceVersions:
         )
 
         custom = MagicMock()
-        custom.list_namespaced_custom_object.return_value = {"items": [{}]}
+        custom.list_cluster_custom_object.return_value = {"items": [
+            {"metadata": {"name": "r1", "namespace": "ns-a"}},
+        ]}
 
         v1 = MagicMock()
         v1.list_namespace.return_value = SimpleNamespace(items=[SimpleNamespace(
@@ -212,6 +215,7 @@ class TestGetOpenshiftResourceVersions:
         custom.list_namespaced_custom_object.assert_called_once_with(
             group="route.openshift.io", version="v1", namespace="ns-a", plural="routes",
             _request_timeout=oc._REQUEST_TIMEOUT,
+            _headers=kubectl._METADATA_ONLY_HEADERS,
         )
 
     def test_api_exception_on_cluster_scoped_resource_is_recorded_as_fetch_error(self):

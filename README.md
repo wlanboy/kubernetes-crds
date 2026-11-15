@@ -110,7 +110,15 @@ Zusätzlich zur Tabelle werden zwei Hinweis-Abschnitte ausgegeben, sofern zutref
   erreichbaren Konversions-Webhooks oder fehlender RBAC-Berechtigung), taucht
   in der Tabelle statt einer Zahl ein `?` auf. Dieser Abschnitt listet zu jedem
   `?` den zugrunde liegenden Fehlergrund auf, damit klar ist, dass es sich um
-  einen unbekannten und nicht um einen tatsächlichen Nullwert handelt.
+  einen unbekannten und nicht um einen tatsächlichen Nullwert handelt. Schlägt
+  bei einer namespaced CRD schon die clusterweite Abfrage fehl (etwa durch
+  Timeout), steht der Fehler unter dem Pseudo-Namespace `(all namespaces)`.
+
+Instanzen einer namespaced CRD zählt das Tool mit einer einzigen clusterweiten
+List-Abfrage und lädt dabei nur die Metadaten der Objekte
+(`PartialObjectMetadataList`). Nur wenn diese Abfrage mit `403` abgelehnt wird,
+etwa weil die Berechtigungen nur für einzelne Namespaces gelten, fragt es jeden
+Namespace einzeln ab.
 
 Alle API-Aufrufe sind mit einem Timeout von 30 Sekunden abgesichert, damit ein
 einzelner hängender Request (z.B. wegen eines kaputten Konversions-Webhooks)
