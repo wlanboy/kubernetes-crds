@@ -1,0 +1,31 @@
+# kubernetes-crds
+
+> Kommandozeilen-Tool, das alle CustomResourceDefinitions eines Kubernetes-Clusters mit ihren API-Versionen auflistet und die Instanzen je Namespace zählt.
+
+Die Tabelle zeigt pro CRD-Version, ob sie served bzw. storage ist, ob die CRD eine `Webhook`-Konversion nutzt und wie viele Instanzen es gibt. Gezählt wird einmal pro CRD über die Storage-Version. Darunter folgen, falls zutreffend, die Abschnitte Deprecated API versions, Storage version migration candidates, Unhealthy CRDs, Webhook conversion targets, Unclear und Fetch errors. Damit lassen sich ungenutzte oder veraltete CRDs als Kandidaten für eine Bereinigung finden. Das Tool liest nur und ändert nichts im Cluster.
+
+Voraussetzungen: Python >= 3.14 und ein gültiger kubeconfig-Kontext (`~/.kube/config`) oder eine In-Cluster-Config. Das Tool nutzt den aktuellen Kontext, eine Option zur Auswahl gibt es nicht. Der Benutzer braucht Leserechte auf die CRDs und deren Instanzen. Fehlen RBAC-Rechte, steht in der Tabelle `?` und der Grund im Abschnitt Fetch errors. Bei fehlender oder ungültiger kubeconfig endet das Tool mit Exitcode 1.
+
+Start mit `uv sync` und `uv run python main.py`.
+
+## Dokumentation
+
+- [README](https://github.com/wlanboy/kubernetes-crds/blob/main/README.md): Zweck, Installation, alle Optionen, Bedeutung der Spalten und Hinweis-Abschnitte, Zählweise der Instanzen
+- [oc.py](https://github.com/wlanboy/kubernetes-crds/blob/main/oc.py): Liste der OpenShift-API-Ressourcen, die `--openshift` zusätzlich auswertet
+
+## Befehle
+
+`uv run python main.py [-n NAMESPACE] [--unused] [-g GROUP] [--name NAME] [--openshift] [--insecure-skip-tls-verify] [-v]`
+
+- `-n`, `--namespace NAMESPACE`: nur diesen Namespace auswerten. Ohne Angabe alle Namespaces und die cluster-scoped CRDs.
+- `--unused`: nur CRDs ohne Instanzen listen. CRDs mit Fehlern beim Zählen erscheinen stattdessen unter Unclear. Mit `-n` gilt das nur für diesen einen Namespace.
+- `-g`, `--group GROUP`: nur CRDs, deren API-Gruppe den Substring enthält (ohne Beachtung der Groß-/Kleinschreibung)
+- `--name NAME`: nur CRDs, deren Ressourcenname oder Kind den Substring enthält, kombinierbar mit `-g`
+- `--openshift`: zusätzlich eingebaute OpenShift-API-Ressourcen wie `Route`, `BuildConfig` und `DeploymentConfig` auswerten, die keine CRDs sind
+- `--insecure-skip-tls-verify`: TLS-Zertifikatsprüfung gegenüber dem API-Server abschalten
+- `-v`, `--verbose`: Debug-Logging, z. B. für übersprungene API-Aufrufe
+
+## Optional
+
+- [test.sh](https://github.com/wlanboy/kubernetes-crds/blob/main/test.sh): legt in einem kind-Cluster Test-CRDs mit Instanzen an (`./test.sh [<context>]`, `--with-broken-webhook`, `cleanup`). Läuft nur gegen Kontexte mit Präfix `kind-`, außer mit `--i-know-this-is-not-kind`.
+- [pyproject.toml](https://github.com/wlanboy/kubernetes-crds/blob/main/pyproject.toml): Abhängigkeiten und Entwicklungswerkzeuge
